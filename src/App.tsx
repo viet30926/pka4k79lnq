@@ -1,0 +1,53 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { useAuth } from '@/lib/auth';
+import { AppShell } from '@/components/AppShell';
+import { Skeleton } from '@/components/ui';
+import { AccountPage, LoginPage, SetupPage } from '@/pages/Auth';
+import { MyRequestsPage, RegisterPage, StudentDashboard } from '@/pages/student';
+import { ExportPage, RequestsPage, StaffDashboard } from '@/pages/staff-requests';
+import { PeriodsPage, SubjectsPage } from '@/pages/staff-periods';
+import { StudentsPage } from '@/pages/staff-students';
+import { AuditPage, UsersPage } from '@/pages/admin';
+
+function Protected({ roles, children }: { roles?: Array<'ADMIN' | 'TEACHER' | 'STUDENT'>; children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (roles && !roles.includes(user!.role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+export default function App() {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="mx-auto max-w-md space-y-4 p-8" role="status" aria-label="Đang tải"><Skeleton className="h-10" /><Skeleton className="h-40" /></div>;
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/setup" element={<SetupPage />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
+  }
+  if (user.mustChangePassword) {
+    return <Routes><Route element={<AppShell />}><Route path="*" element={<AccountPage />} /></Route></Routes>;
+  }
+  const staff = ['TEACHER', 'ADMIN'] as const;
+  const isStudent = user.role === 'STUDENT';
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={isStudent ? <StudentDashboard /> : <StaffDashboard />} />
+        <Route path="register" element={<Protected roles={['STUDENT']}><RegisterPage /></Protected>} />
+        <Route path="my-requests" element={<Protected roles={['STUDENT']}><MyRequestsPage /></Protected>} />
+        <Route path="requests" element={<Protected roles={[...staff]}><RequestsPage /></Protected>} />
+        <Route path="periods" element={<Protected roles={[...staff]}><PeriodsPage /></Protected>} />
+        <Route path="students" element={<Protected roles={[...staff]}><StudentsPage /></Protected>} />
+        <Route path="subjects" element={<Protected roles={[...staff]}><SubjectsPage /></Protected>} />
+        <Route path="export" element={<Protected roles={[...staff]}><ExportPage /></Protected>} />
+        <Route path="users" element={<Protected roles={['ADMIN']}><UsersPage /></Protected>} />
+        <Route path="audit" element={<Protected roles={['ADMIN']}><AuditPage /></Protected>} />
+        <Route path="account" element={<AccountPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}
