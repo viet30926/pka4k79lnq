@@ -156,7 +156,9 @@ export function Modal({ open, onClose, title, description, children, footer, wid
   open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const openRef = useRef(open);
   useEffect(() => {
+    openRef.current = open;
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
@@ -165,7 +167,8 @@ export function Modal({ open, onClose, title, description, children, footer, wid
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      // 'close' also fires after a programmatic close(); only report user-initiated closes (ESC).
+      onClose={() => { if (openRef.current) onClose(); }}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
       className={cn('m-auto max-h-[92dvh] w-[calc(100%-1.5rem)] overflow-hidden rounded-2xl bg-white p-0 text-ink shadow-2xl open:animate-fade-up', wide ? 'max-w-3xl' : 'max-w-lg')}
     >
@@ -229,10 +232,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setItems((s) => [...s, { id, tone, text }]);
     setTimeout(() => setItems((s) => s.filter((t) => t.id !== id)), 5000);
   }, []);
+  const box = useRef<HTMLDivElement>(null);
+  // A manual popover lives in the top layer, so toasts stay visible above open <dialog> modals.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof el.showPopover !== 'function') return;
+    try {
+      if (el.matches(':popover-open')) el.hidePopover();
+      if (items.length) el.showPopover();
+    } catch { /* unsupported browser: falls back to the fixed position */ }
+  }, [items]);
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed inset-x-3 bottom-3 z-[100] flex flex-col items-center gap-2 sm:inset-x-auto sm:right-4 sm:items-end">
+      <div ref={box} popover="manual" aria-live="polite" className="pointer-events-none fixed inset-auto inset-x-3 bottom-3 z-[100] m-0 flex flex-col items-center gap-2 overflow-visible border-0 bg-transparent p-0 sm:left-auto sm:right-4 sm:items-end [&:not(:popover-open)]:hidden">
         {items.map((t) => (
           <div key={t.id} className={cn('pointer-events-auto flex max-w-sm animate-fade-up items-start gap-2.5 rounded-xl px-4 py-3 text-sm text-white shadow-xl', t.tone === 'success' ? 'bg-emerald-700' : t.tone === 'error' ? 'bg-red-700' : 'bg-navy-900')}>
             {t.tone === 'success' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden /> : <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />}

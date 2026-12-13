@@ -39,7 +39,8 @@ Bindings: D1 → `DB`, R2 → `UPLOADS`. Variables: `BUSINESS_TIMEZONE=Asia/Ho_C
 ## Usage flow
 
 1. Admin creates teacher accounts (*Tài khoản nhân sự*); teachers change password on first login.
-2. Teacher imports students (CSV/XLSX with `SBD, Họ và tên, Lớp`), previews, then downloads the one-time credentials spreadsheet. Passwords are shown only once.
+2. Teacher imports students (CSV/XLSX with `Họ và tên, Lớp`; no SBD needed), previews, then downloads the one-time credentials spreadsheet (`Họ và tên, Lớp, Tên đăng nhập, Mật khẩu`). Usernames are generated from the name (e.g. `nguyenvanan`, `nguyenvanan2`). Passwords are shown only once.
+   Students type their own SBD (exam number) in each registration, because it changes with every exam. It must be unique per period (rejected requests free it up) and stays fixed for a student within a period.
 3. Teacher creates a period (subjects, fee, bank details, optional QR), then clicks **Mở đăng ký**.
 4. Students log in, register subjects, upload proof for bank transfers.
 5. Teachers verify / request update / reject / reopen; **Xuất Excel** produces `DS_PHUC_KHAO_12A4_<PERIOD>_<YEAR>.xlsx` from the original template (verified rows only).
@@ -64,3 +65,9 @@ npm run typecheck && npm run lint && npm test && npm run build
 | `BUSINESS_TIMEZONE` | var | no | Defaults to `Asia/Ho_Chi_Minh` |
 | `DB` | D1 binding | yes | Application database |
 | `UPLOADS` | R2 binding | yes | Private payment proofs / QR images |
+
+
+## Optional tuning
+
+- `PBKDF2_ITERATIONS` (var, 10000–100000, default 100000): password-hash cost. On the Workers **Free** plan (10 ms CPU) a login may exceed the limit; use the Workers Paid plan or lower this value. Existing hashes keep verifying (the cost is stored in each hash).
+- Login throttling counts only failed attempts (per IP, per user+IP, per user), so a whole class can sign in from one school IP.

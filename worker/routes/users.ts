@@ -27,7 +27,7 @@ users.post('/', async (c) => {
     `INSERT INTO users (id, username, password_hash, role, full_name, status, must_change_password, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'ACTIVE', 1, ?, ?)`,
   )
-    .bind(id, body.username, await hashPassword(password), body.role, body.fullName, now, now)
+    .bind(id, body.username, await hashPassword(password, c.env.PBKDF2_ITERATIONS), body.role, body.fullName, now, now)
     .run();
   await audit(c.env, c.get('user').id, 'USER_CREATED', 'user', id, { role: body.role });
   return c.json({ id, username: body.username, initialPassword: password }, 201);
@@ -59,7 +59,7 @@ users.post('/:id/reset-password', async (c) => {
   const password = generatePassword(12);
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?').bind(
-      await hashPassword(password),
+      await hashPassword(password, c.env.PBKDF2_ITERATIONS),
       nowIso(),
       id,
     ),

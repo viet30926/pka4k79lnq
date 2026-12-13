@@ -30,7 +30,7 @@ export interface Period {
 export interface ReviewRequest {
   id: string;
   studentId: string;
-  studentNumber: string;
+  examNumber: string;
   studentName: string;
   className: string;
   periodId: string;
@@ -57,6 +57,6 @@ export interface Summary {
   total: number; pending: number; verified: number; needsUpdate: number; rejected: number; totalStudents?: number;
 }
 export interface StudentRow {
-  id: string; studentNumber: string; fullName: string; className: string; username: string;
+  id: string; fullName: string; className: string; username: string;
   status: 'ACTIVE' | 'DISABLED'; mustChangePassword: boolean; lastLoginAt: string | null;
 }

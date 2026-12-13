@@ -7,6 +7,8 @@ export interface Env {
   /** Secret used once to create the first administrator. */
   SETUP_TOKEN?: string;
   BUSINESS_TIMEZONE?: string;
+  /** Optional PBKDF2 cost (10000–100000, default 100000). Lower only if the Workers plan CPU limit is hit. */
+  PBKDF2_ITERATIONS?: string;
 }
 
 export interface SessionUser {

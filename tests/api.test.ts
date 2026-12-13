@@ -10,7 +10,9 @@ let periodId: string;
 let toan: string;
 let van: string;
 let anh: string;
-const accounts: { studentNumber: string; username: string; password: string }[] = [];
+const accounts: { username: string; password: string }[] = [];
+/** Each student types their own exam number (SBD) per registration. */
+const sbd = (i: number) => `12${String(i + 1).padStart(4, '0')}`;
 
 const studentClients = new Map<number, Client>();
 
@@ -118,13 +120,13 @@ describe('bootstrap and authentication', () => {
 
 describe('student accounts', () => {
   it('creates accounts in bulk with unique usernames and strong one-time passwords', async () => {
-    const students = Array.from({ length: 12 }, (_, i) => ({ studentNumber: `1200${String(i + 1).padStart(2, '0')}`, fullName: `Học sinh ${i + 1}`, className: '12A4' }));
+    const students = Array.from({ length: 12 }, (_, i) => ({ fullName: `Học sinh ${String.fromCharCode(65 + i)}`, className: '12A4' }));
     const preview = await teacher.post('/api/students/preview', { students });
     expect(preview.data.rows.every((r: any) => r.ok)).toBe(true);
     const res = await teacher.post('/api/students/bulk', { students });
     expect(res.status).toBe(200);
     expect(res.data.createdCount).toBe(12);
-    for (const r of res.data.results) accounts.push({ studentNumber: r.studentNumber, username: r.username, password: r.initialPassword });
+    for (const r of res.data.results) accounts.push({ username: r.username, password: r.initialPassword });
     expect(new Set(accounts.map((a) => a.username)).size).toBe(12);
     expect(new Set(accounts.map((a) => a.password)).size).toBe(12);
     expect(accounts.every((a) => a.password.length >= 10 && /[A-Za-z]/.test(a.password) && /\d/.test(a.password))).toBe(true);
@@ -133,19 +135,30 @@ describe('student accounts', () => {
     expect(hashes.results.every((h) => h.h.startsWith('pbkdf2-sha256$'))).toBe(true);
   });
 
-  it('prevents duplicate student numbers (existing and within the same list)', async () => {
+  it('prevents duplicate names within a class (existing and within the same list)', async () => {
     const dup = await teacher.post('/api/students/bulk', {
       students: [
-        { studentNumber: '120001', fullName: 'Trùng với DB', className: '12A4' },
-        { studentNumber: '999001', fullName: 'Hợp lệ', className: '12A4' },
-        { studentNumber: '999001', fullName: 'Trùng trong file', className: '12A4' },
+        { fullName: 'Học sinh A', className: '12A4' }, // exists
+        { fullName: 'Nguyễn Văn Hợp Lệ', className: '12A4' },
+        { fullName: 'nguyen van hop le', className: '12A4' }, // same name, no diacritics
+        { fullName: 'Học sinh A', className: '12A5' }, // other class is fine
       ],
     });
-    expect(dup.data.createdCount).toBe(1);
-    expect(dup.data.results[0].ok).toBe(false);
-    expect(dup.data.results[2].ok).toBe(false);
-    expect((await teacher.post('/api/students', { studentNumber: '120002', fullName: 'Trùng', className: '12A4' })).status).toBe(409);
-    expect((await teacher.post('/api/students', { studentNumber: '!!', fullName: 'Sai', className: '12A4' })).status).toBe(400);
+    expect(dup.data.createdCount).toBe(2);
+    expect(dup.data.results.map((r: any) => r.ok)).toEqual([false, true, false, true]);
+    const same = await teacher.post('/api/students', { fullName: 'Học sinh B', className: '12A4' });
+    expect(same.status).toBe(409);
+    expect(same.data.code).toBe('DUPLICATE_NAME');
+    expect((await teacher.post('/api/students', { fullName: 'Học sinh B', className: '12A4', allowDuplicateName: true })).status).toBe(201);
+    expect((await teacher.post('/api/students', { fullName: '', className: '12A4' })).status).toBe(400);
+  });
+
+  it('generates readable unique usernames from names', async () => {
+    const rows = await ctx.db.prepare("SELECT username FROM users WHERE role = 'STUDENT'").all<{ username: string }>();
+    const names = rows.results.map((r) => r.username);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain('nguyenvanhople');
+    expect(names.every((n) => /^[a-z0-9]{3,30}$/.test(n))).toBe(true);
   });
 
   it('keeps student accounts away from teacher routes', async () => {
@@ -153,11 +166,11 @@ describe('student accounts', () => {
     for (const path of ['/api/students', '/api/requests/export?periodId=x', '/api/users', '/api/audit-logs']) {
       expect((await s.get(path)).status).toBe(403);
     }
-    expect((await s.post('/api/students', { studentNumber: '777777', fullName: 'Hack Er' })).status).toBe(403);
+    expect((await s.post('/api/students', { fullName: 'Hack Er' })).status).toBe(403);
   });
 
   it('resets passwords and disables accounts', async () => {
-    const list = await teacher.get('/api/students?q=120012');
+    const list = await teacher.get('/api/students?q=Học%20sinh%20L');
     const id = list.data.items[0].id;
     const reset = await teacher.post(`/api/students/${id}/reset-password`);
     expect(reset.data.initialPassword).toBeTruthy();
@@ -206,7 +219,7 @@ describe('periods and registrations', () => {
     const s = await loginStudent(2);
     const item = (subjectId: string, publishedScore: string, component = 'BOTH') => ({ subjectId, publishedScore, component });
     const post = (payload: unknown, file?: Parameters<typeof proofForm>[1]) => s.call('POST', '/api/requests', proofForm(payload, file));
-    const base = { periodId, paymentMethod: 'BANK_TRANSFER' };
+    const base = { periodId, examNumber: sbd(2), paymentMethod: 'BANK_TRANSFER' };
 
     expect((await post({ ...base, items: [item(toan, '10,5')] }, {})).status).toBe(400);
     expect((await post({ ...base, items: [item(toan, '7,255')] }, {})).status).toBe(400);
@@ -228,6 +241,7 @@ describe('periods and registrations', () => {
     const s = await loginStudent(2);
     const payload = {
       periodId,
+      examNumber: sbd(2).toLowerCase(), // normalised to upper-case
       paymentMethod: 'BANK_TRANSFER',
       studentId: 'someone-else', // must be ignored
       items: [
@@ -244,28 +258,47 @@ describe('periods and registrations', () => {
     const scores = Object.fromEntries(list.data.items.map((r: any) => [r.subjectName, r.publishedScore]));
     expect(scores).toEqual({ Toán: '7,0', 'Ngữ văn': '8,25', 'Tiếng Anh': '9,8' });
     expect(list.data.items.every((r: any) => r.status === 'PENDING_VERIFICATION')).toBe(true);
-    const dup = await s.call('POST', '/api/requests', proofForm({ periodId, paymentMethod: 'BANK_TRANSFER', items: [{ subjectId: toan, publishedScore: '5', component: 'ESSAY' }] }, {}));
+    const dup = await s.call('POST', '/api/requests', proofForm({ periodId, examNumber: sbd(2), paymentMethod: 'BANK_TRANSFER', items: [{ subjectId: toan, publishedScore: '5', component: 'ESSAY' }] }, {}));
     expect(dup.status).toBe(409);
     const sum = await s.get('/api/requests/summary');
     expect(sum.data).toMatchObject({ total: 3, pending: 3, verified: 0 });
   });
 
+  it('enforces exam-number rules (format, uniqueness across students, stable per student)', async () => {
+    const s = await loginStudent(5);
+    const pay = (examNumber: string, subjectId = toan) => s.call('POST', '/api/requests', proofForm({ periodId, examNumber, paymentMethod: 'CASH', items: [{ subjectId, publishedScore: '5', component: 'ESSAY' }] }));
+    expect((await pay('')).status).toBe(400);
+    expect((await pay('12 34')).status).toBe(400);
+    expect((await pay('ab')).status).toBe(400);
+    const taken = await pay(sbd(2)); // already used by student 2
+    expect(taken.status).toBe(409);
+    expect(taken.data.code).toBe('DUPLICATE_EXAM_NUMBER');
+    expect((await pay(sbd(5), toan)).status).toBe(201);
+    const changed = await pay('999999', van); // second registration must keep the same SBD
+    expect(changed.status).toBe(409);
+    expect(changed.data.code).toBe('EXAM_NUMBER_MISMATCH');
+    expect((await pay(sbd(5).toLowerCase(), van)).status).toBe(201);
+    const stored = await ctx.db.prepare('SELECT DISTINCT exam_number AS n FROM review_requests WHERE student_id = (SELECT id FROM students WHERE user_id = (SELECT id FROM users WHERE username = ?))').bind(accounts[5]!.username).all<{ n: string }>();
+    expect(stored.results.map((r) => r.n)).toEqual([sbd(5)]);
+    await ctx.db.prepare("DELETE FROM review_requests WHERE exam_number = ?").bind(sbd(5)).run();
+  });
+
   it('accepts cash payments without an image', async () => {
     const s = await loginStudent(3);
-    const res = await s.call('POST', '/api/requests', proofForm({ periodId, paymentMethod: 'CASH', items: [{ subjectId: toan, publishedScore: '6,5', component: 'ESSAY' }] }));
+    const res = await s.call('POST', '/api/requests', proofForm({ periodId, examNumber: sbd(3), paymentMethod: 'CASH', items: [{ subjectId: toan, publishedScore: '6,5', component: 'ESSAY' }] }));
     expect(res.status).toBe(201);
   });
 
   it('rejects registrations after the deadline using server time', async () => {
     const s = await loginStudent(4);
     await ctx.db.prepare('UPDATE exam_periods SET registration_deadline = ? WHERE id = ?').bind(new Date(Date.now() - 60_000).toISOString(), periodId).run();
-    const late = await s.call('POST', '/api/requests', proofForm({ periodId, paymentMethod: 'CASH', items: [{ subjectId: toan, publishedScore: '6,5', component: 'ESSAY' }] }));
+    const late = await s.call('POST', '/api/requests', proofForm({ periodId, examNumber: sbd(4), paymentMethod: 'CASH', items: [{ subjectId: toan, publishedScore: '6,5', component: 'ESSAY' }] }));
     expect(late.status).toBe(403);
     expect(late.data.code).toBe('REGISTRATION_CLOSED');
     await ctx.db.prepare('UPDATE exam_periods SET registration_deadline = ? WHERE id = ?').bind(new Date(Date.now() + 86_400_000).toISOString(), periodId).run();
     // A manually closed period is also refused.
     await teacher.post(`/api/periods/${periodId}/status`, { status: 'CLOSED' });
-    const closed = await s.call('POST', '/api/requests', proofForm({ periodId, paymentMethod: 'CASH', items: [{ subjectId: van, publishedScore: '6,5', component: 'ESSAY' }] }));
+    const closed = await s.call('POST', '/api/requests', proofForm({ periodId, examNumber: sbd(4), paymentMethod: 'CASH', items: [{ subjectId: van, publishedScore: '6,5', component: 'ESSAY' }] }));
     expect(closed.status).toBe(403);
     await teacher.post(`/api/periods/${periodId}/status`, { status: 'OPEN' });
   });
@@ -279,16 +312,16 @@ describe('periods and registrations', () => {
     expect((await other.get(`/api/requests/${mine.id}/proof`)).status).toBe(404);
     expect((await other.post(`/api/requests/${mine.id}/action`, { action: 'VERIFY' })).status).toBe(403);
     const list = await other.get('/api/requests');
-    expect(list.data.items.every((r: any) => r.studentNumber === accounts[3]!.studentNumber)).toBe(true);
+    expect(list.data.items.every((r: any) => r.examNumber === sbd(3))).toBe(true);
     expect((await new Client(ctx).get(`/api/requests/${mine.id}/proof`)).status).toBe(401);
   });
 });
 
 describe('teacher verification and export data', () => {
   it('verifies, requests updates, rejects, and records history', async () => {
-    const all = (await teacher.get(`/api/requests?periodId=${periodId}&pageSize=100&sort=studentNumber&dir=asc`)).data;
+    const all = (await teacher.get(`/api/requests?periodId=${periodId}&pageSize=100&sort=examNumber&dir=asc`)).data;
     expect(all.total).toBe(4);
-    const toanReq = all.items.find((r: any) => r.subjectName === 'Toán' && r.studentNumber === accounts[2]!.studentNumber);
+    const toanReq = all.items.find((r: any) => r.subjectName === 'Toán' && r.examNumber === sbd(2));
     const vanReq = all.items.find((r: any) => r.subjectName === 'Ngữ văn');
     const anhReq = all.items.find((r: any) => r.subjectName === 'Tiếng Anh');
 
@@ -324,7 +357,7 @@ describe('teacher verification and export data', () => {
     expect(byStatus['Tiếng Anh'].canResubmit).toBe(false);
     expect((await s.post(`/api/requests/${byStatus['Toán'].id}/resubmit`, undefined)).status).toBeGreaterThanOrEqual(400);
 
-    const re = await s.call('POST', `/api/requests/${byStatus['Ngữ văn'].id}/resubmit`, proofForm({ publishedScore: '8,5', component: 'ESSAY', paymentMethod: 'BANK_TRANSFER' }, {}));
+    const re = await s.call('POST', `/api/requests/${byStatus['Ngữ văn'].id}/resubmit`, proofForm({ examNumber: sbd(2), publishedScore: '8,5', component: 'ESSAY', paymentMethod: 'BANK_TRANSFER' }, {}));
     expect(re.status).toBe(200);
     const after = (await s.get(`/api/requests/${byStatus['Ngữ văn'].id}`)).data;
     expect(after.status).toBe('PENDING_VERIFICATION');
@@ -338,7 +371,7 @@ describe('teacher verification and export data', () => {
     const res = await teacher.get(`/api/requests/export?periodId=${periodId}`);
     expect(res.status).toBe(200);
     expect(res.data.rows).toHaveLength(1);
-    expect(res.data.rows[0]).toMatchObject({ studentNumber: accounts[2]!.studentNumber, subject: 'Toán', component: 'MULTIPLE_CHOICE', publishedScore: '7,0', note: 'Đã nộp lệ phí' });
+    expect(res.data.rows[0]).toMatchObject({ studentNumber: sbd(2), subject: 'Toán', component: 'MULTIPLE_CHOICE', publishedScore: '7,0', note: 'Đã nộp lệ phí' });
     expect(res.data.period).toEqual({ name: 'Cuối kì I', academicYear: '2026-2027' });
     const s = await loginStudent(2);
     expect((await s.get(`/api/requests/export?periodId=${periodId}`)).status).toBe(403);

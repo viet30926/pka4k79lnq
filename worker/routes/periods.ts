@@ -114,7 +114,7 @@ periods.post('/', staffOnly, async (c) => {
         payment_instructions, bank_name, account_holder, account_number, transfer_description, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
-      id, body.name, body.academicYear, body.description, body.startsAt ?? null, new Date(body.registrationDeadline).toISOString(),
+      id, body.name, body.academicYear, body.description, body.startsAt ? new Date(body.startsAt).toISOString() : null, new Date(body.registrationDeadline).toISOString(),
       body.feeAmount, body.paymentInstructions, body.bankName, body.accountHolder, body.accountNumber, body.transferDescription,
       c.get('user').id, now, now,
     ),
@@ -141,7 +141,7 @@ periods.put('/:id', staffOnly, async (c) => {
       `UPDATE exam_periods SET name = ?, academic_year = ?, description = ?, starts_at = ?, registration_deadline = ?, fee_amount = ?,
         payment_instructions = ?, bank_name = ?, account_holder = ?, account_number = ?, transfer_description = ?, updated_at = ? WHERE id = ?`,
     ).bind(
-      body.name, body.academicYear, body.description, body.startsAt ?? null, new Date(body.registrationDeadline).toISOString(), body.feeAmount,
+      body.name, body.academicYear, body.description, body.startsAt ? new Date(body.startsAt).toISOString() : null, new Date(body.registrationDeadline).toISOString(), body.feeAmount,
       body.paymentInstructions, body.bankName, body.accountHolder, body.accountNumber, body.transferDescription, nowIso(), id,
     ),
     c.env.DB.prepare('DELETE FROM exam_period_subjects WHERE period_id = ?').bind(id),

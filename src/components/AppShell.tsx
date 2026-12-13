@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BookOpen, CalendarRange, ClipboardCheck, FileSpreadsheet, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, ScrollText,
@@ -7,7 +7,7 @@ import {
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { ROLE_LABELS, type Role } from '../../shared/constants';
-import { useToast } from './ui';
+import { Skeleton, useToast } from './ui';
 
 interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean }
 const NAV: Record<Role, { title?: string; items: NavItem[] }[]> = {
@@ -110,7 +110,7 @@ export function AppShell() {
           className="grid size-11 place-items-center rounded-xl text-navy-800 hover:bg-brand-50"><LogOut className="size-[18px]" /></button>
       </header>
 
-      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-up px-4 py-6 lg:px-8"><Outlet /></main>
+      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-up px-4 py-6 lg:px-8"><Suspense fallback={<div role="status" aria-label="Đang tải" className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>}><Outlet /></Suspense></main>
     </div>
   );
 }

@@ -1,4 +1,12 @@
-const PBKDF2_ITERATIONS = 100_000; // Maximum supported by the Workers runtime.
+/** Maximum supported by the Workers runtime; also the default. Lower via the PBKDF2_ITERATIONS var if CPU limits bite. */
+const MAX_ITERATIONS = 100_000;
+const MIN_ITERATIONS = 10_000;
+
+function resolveIterations(value?: string | number): number {
+  const n = typeof value === 'string' ? Number.parseInt(value, 10) : value;
+  if (!n || !Number.isFinite(n)) return MAX_ITERATIONS;
+  return Math.min(MAX_ITERATIONS, Math.max(MIN_ITERATIONS, Math.floor(n)));
+}
 const enc = new TextEncoder();
 
 export function toBase64Url(bytes: Uint8Array): string {
@@ -44,25 +52,26 @@ async function derive(password: string, salt: Uint8Array, iterations: number): P
 }
 
 /** Format: pbkdf2-sha256$iterations$salt$hash (base64url). */
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, iterationsSetting?: string | number): Promise<string> {
+  const iterations = resolveIterations(iterationsSetting);
   const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await derive(password, salt, PBKDF2_ITERATIONS);
-  return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${toBase64Url(salt)}$${toBase64Url(hash)}`;
+  const hash = await derive(password, salt, iterations);
+  return `pbkdf2-sha256$${iterations}$${toBase64Url(salt)}$${toBase64Url(hash)}`;
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, iter, salt, hash] = stored.split('$');
   if (scheme !== 'pbkdf2-sha256' || !iter || !salt || !hash) return false;
   const iterations = Number.parseInt(iter, 10);
-  if (!Number.isFinite(iterations) || iterations < 1 || iterations > PBKDF2_ITERATIONS) return false;
+  if (!Number.isFinite(iterations) || iterations < 1 || iterations > MAX_ITERATIONS) return false;
   const actual = toBase64Url(await derive(password, fromBase64Url(salt), iterations));
   return timingSafeEqual(actual, hash);
 }
 
 // Used to spend comparable time when a username does not exist.
 let dummyHash: Promise<string> | undefined;
-export function dummyVerify(password: string): Promise<boolean> {
-  dummyHash ??= hashPassword('dummy-password-for-timing');
+export function dummyVerify(password: string, iterations?: string | number): Promise<boolean> {
+  dummyHash ??= hashPassword('dummy-password-for-timing', iterations);
   return dummyHash.then((h) => verifyPassword(password, h));
 }
 

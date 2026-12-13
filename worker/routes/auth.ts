@@ -11,7 +11,7 @@ import {
   verifyPassword,
 } from '../lib/crypto';
 import { ApiError, clientIp, nowIso, parseJson } from '../lib/http';
-import { clearRateLimit, hitRateLimit } from '../lib/rateLimit';
+import { clearRateLimit, hitRateLimit, isRateLimited } from '../lib/rateLimit';
 import {
   SESSION_TTL_SECONDS,
   clearSessionCookie,
@@ -44,7 +44,7 @@ publicAuth.post('/setup', async (c) => {
 
   const id = crypto.randomUUID();
   const now = nowIso();
-  const hash = await hashPassword(body.password);
+  const hash = await hashPassword(body.password, c.env.PBKDF2_ITERATIONS);
   // Atomic: insert only if no administrator exists yet (guards against concurrent setup).
   const res = await c.env.DB.prepare(
     `INSERT INTO users (id, username, password_hash, role, full_name, status, must_change_password, created_at, updated_at)
@@ -63,10 +63,13 @@ publicAuth.post('/auth/login', async (c) => {
   const username = body.username.toLowerCase();
   const ip = clientIp(c);
   const userKey = `login:u:${username}:${ip}`;
+  // Only FAILED attempts count, so a whole class logging in from one school IP is never locked out by successes.
+  const ipKey = `login:ip:${ip}`;
+  const nameKey = `login:user:${username}`;
   const blocked =
-    (await hitRateLimit(c.env, `login:ip:${ip}`, 30, WINDOW)) ||
-    (await hitRateLimit(c.env, userKey, 5, WINDOW)) ||
-    (await hitRateLimit(c.env, `login:user:${username}`, 20, WINDOW));
+    (await isRateLimited(c.env, ipKey, 60, WINDOW)) ||
+    (await isRateLimited(c.env, userKey, 5, WINDOW)) ||
+    (await isRateLimited(c.env, nameKey, 20, WINDOW));
   if (blocked) {
     throw new ApiError(429, 'Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau 15 phút.', 'RATE_LIMITED');
   }
@@ -77,8 +80,11 @@ publicAuth.post('/auth/login', async (c) => {
     .bind(username)
     .first<{ id: string; username: string; hash: string; role: 'ADMIN' | 'TEACHER' | 'STUDENT'; fullName: string; status: string; mustChange: number }>();
 
-  const valid = user ? await verifyPassword(body.password, user.hash) : await dummyVerify(body.password);
-  if (!user || !valid) throw new ApiError(401, 'Tên đăng nhập hoặc mật khẩu không đúng.', 'BAD_CREDENTIALS');
+  const valid = user ? await verifyPassword(body.password, user.hash) : await dummyVerify(body.password, c.env.PBKDF2_ITERATIONS);
+  if (!user || !valid) {
+    await Promise.all([hitRateLimit(c.env, ipKey, 60, WINDOW), hitRateLimit(c.env, userKey, 5, WINDOW), hitRateLimit(c.env, nameKey, 20, WINDOW)]);
+    throw new ApiError(401, 'Tên đăng nhập hoặc mật khẩu không đúng.', 'BAD_CREDENTIALS');
+  }
   if (user.status !== 'ACTIVE') throw new ApiError(403, 'Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ giáo viên.', 'DISABLED');
 
   const token = randomToken(32);
@@ -95,6 +101,8 @@ publicAuth.post('/auth/login', async (c) => {
     ),
     c.env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now.toISOString(), user.id),
     c.env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now.toISOString()),
+    // Housekeeping: drop rate-limit counters whose window ended long ago.
+    c.env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(Math.floor(now.getTime() / 1000) - 24 * 3600),
   ]);
   await clearRateLimit(c.env, userKey);
   setSessionCookie(c, token, ttl);
@@ -110,7 +118,7 @@ privateAuth.get('/auth/me', async (c) => {
   const user = c.get('user');
   const student =
     user.role === 'STUDENT'
-      ? await c.env.DB.prepare('SELECT student_number AS studentNumber, class_name AS className FROM students WHERE user_id = ?').bind(user.id).first()
+      ? await c.env.DB.prepare('SELECT class_name AS className FROM students WHERE user_id = ?').bind(user.id).first()
       : null;
   return c.json({ user, student, csrfToken: c.get('csrfToken') });
 });
@@ -132,7 +140,7 @@ privateAuth.post('/auth/change-password', async (c) => {
   if (!row || !(await verifyPassword(body.currentPassword, row.hash))) {
     throw new ApiError(400, 'Mật khẩu hiện tại không đúng.', 'BAD_CURRENT_PASSWORD', { currentPassword: 'Mật khẩu hiện tại không đúng.' });
   }
-  const hash = await hashPassword(body.newPassword);
+  const hash = await hashPassword(body.newPassword, c.env.PBKDF2_ITERATIONS);
   const now = nowIso();
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?').bind(hash, now, user.id),

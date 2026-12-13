@@ -12,7 +12,7 @@ import { isAccepting } from './periods';
 
 export const requests = new Hono<AppEnv>();
 
-const BASE_SELECT = `SELECT r.id, r.student_id AS studentId, st.student_number AS studentNumber, st.full_name AS studentName,
+const BASE_SELECT = `SELECT r.id, r.student_id AS studentId, r.exam_number AS examNumber, st.full_name AS studentName,
   st.class_name AS className, r.period_id AS periodId, p.name AS periodName, p.academic_year AS academicYear,
   p.status AS periodStatus, p.registration_deadline AS registrationDeadline,
   r.subject_id AS subjectId, sb.name AS subjectName, r.published_score AS publishedScore, r.component,
@@ -63,7 +63,7 @@ async function loadAuthorized(c: Context<AppEnv>, id: string): Promise<Row> {
 
 const SORTS: Record<string, string> = {
   createdAt: 'r.created_at',
-  studentNumber: 'st.student_number',
+  examNumber: 'r.exam_number',
   studentName: 'st.full_name',
   subject: 'sb.name',
   score: 'r.score_hundredths',
@@ -86,7 +86,7 @@ requests.get('/', async (c) => {
     }
   }
   if (q.q?.trim() && user.role !== 'STUDENT') {
-    where.push(`(st.student_number LIKE ? ESCAPE '\\' OR st.full_name LIKE ? ESCAPE '\\')`);
+    where.push(`(r.exam_number LIKE ? ESCAPE '\\' OR st.full_name LIKE ? ESCAPE '\\')`);
     const p = likePattern(q.q.trim());
     params.push(p, p);
   }
@@ -148,11 +148,11 @@ requests.get('/export', staffOnly, async (c) => {
     .first<{ name: string; academicYear: string }>();
   if (!period) throw new ApiError(404, 'Không tìm thấy đợt phúc khảo.', 'NOT_FOUND');
   const { results } = await c.env.DB.prepare(
-    `SELECT st.student_number AS studentNumber, st.full_name AS fullName, sb.name AS subject, r.component,
+    `SELECT r.exam_number AS studentNumber, st.full_name AS fullName, sb.name AS subject, r.component,
             r.published_score AS publishedScore, r.export_note AS note
      FROM review_requests r JOIN students st ON st.id = r.student_id JOIN subjects sb ON sb.id = r.subject_id
      WHERE r.period_id = ? AND r.status = 'VERIFIED'
-     ORDER BY st.student_number, sb.sort_order, sb.name`,
+     ORDER BY r.exam_number, sb.sort_order, sb.name`,
   )
     .bind(periodId)
     .all();
@@ -213,6 +213,9 @@ requests.post('/', studentOnly, async (c) => {
     throw new ApiError(409, `Bạn đã đăng ký phúc khảo môn: ${existing.map((e) => e.name).join(', ')}.`, 'DUPLICATE');
   }
 
+  const examNumber = body.examNumber.toUpperCase();
+  await assertExamNumber(c.env, period.id, studentId, examNumber);
+
   let proofKey: string | null = null;
   let proofType: string | null = null;
   if (body.paymentMethod === 'BANK_TRANSFER') {
@@ -232,10 +235,10 @@ requests.post('/', studentOnly, async (c) => {
     ids.push(id);
     stmts.push(
       c.env.DB.prepare(
-        `INSERT INTO review_requests (id, student_id, period_id, subject_id, published_score, score_hundredths, component, payment_method,
+        `INSERT INTO review_requests (id, student_id, period_id, subject_id, exam_number, published_score, score_hundredths, component, payment_method,
           proof_object_key, proof_content_type, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', ?, ?)`,
-      ).bind(id, studentId, period.id, item.subjectId, score.text, score.hundredths, item.component, body.paymentMethod, proofKey, proofType, now, now),
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_VERIFICATION', ?, ?)`,
+      ).bind(id, studentId, period.id, item.subjectId, examNumber, score.text, score.hundredths, item.component, body.paymentMethod, proofKey, proofType, now, now),
       c.env.DB.prepare(
         `INSERT INTO review_request_events (id, request_id, action, from_status, to_status, actor_user_id, message, created_at)
          VALUES (?, ?, 'SUBMIT', NULL, 'PENDING_VERIFICATION', ?, '', ?)`,
@@ -250,6 +253,29 @@ requests.post('/', studentOnly, async (c) => {
   }
   return c.json({ ids }, 201);
 });
+
+/** SBD rules: stable per student within a period, and unique across students (rejected requests free it up). */
+async function assertExamNumber(env: Env, periodId: string, studentId: string, examNumber: string, changing = false) {
+  const clash = await env.DB.prepare(
+    `SELECT 1 AS x FROM review_requests WHERE period_id = ? AND exam_number = ? AND student_id <> ? AND status <> 'REJECTED' LIMIT 1`,
+  )
+    .bind(periodId, examNumber, studentId)
+    .first();
+  if (clash) {
+    throw new ApiError(409, 'SBD này đã được học sinh khác sử dụng trong kì thi này. Vui lòng kiểm tra lại SBD trên phiếu báo dự thi.', 'DUPLICATE_EXAM_NUMBER', {
+      examNumber: 'SBD đã được học sinh khác sử dụng.',
+    });
+  }
+  if (changing) return;
+  const mine = await env.DB.prepare(`SELECT exam_number AS n FROM review_requests WHERE period_id = ? AND student_id = ? AND exam_number <> '' LIMIT 1`)
+    .bind(periodId, studentId)
+    .first<{ n: string }>();
+  if (mine && mine.n !== examNumber) {
+    throw new ApiError(409, `Bạn đã đăng ký kì này với SBD ${mine.n}. Mỗi học sinh chỉ có một SBD trong một kì thi.`, 'EXAM_NUMBER_MISMATCH', {
+      examNumber: `Phải trùng SBD đã đăng ký trước đó (${mine.n}).`,
+    });
+  }
+}
 
 async function deleteProofIfUnused(env: Env, key: string | null) {
   if (!key) return;
@@ -267,6 +293,8 @@ requests.post('/:id/resubmit', studentOnly, async (c) => {
 
   const score = parseScore(body.publishedScore);
   if (!score.ok) throw new ApiError(400, score.error, 'VALIDATION');
+  const examNumber = body.examNumber.toUpperCase();
+  await assertExamNumber(c.env, row.periodId as string, row.studentId, examNumber, true);
   const prev = await c.env.DB.prepare('SELECT proof_object_key AS k, proof_content_type AS t FROM review_requests WHERE id = ?')
     .bind(row.id)
     .first<{ k: string | null; t: string | null }>();
@@ -285,13 +313,17 @@ requests.post('/:id/resubmit', studentOnly, async (c) => {
   }
   const now = nowIso();
   const res = await c.env.DB.prepare(
-    `UPDATE review_requests SET published_score = ?, score_hundredths = ?, component = ?, payment_method = ?, proof_object_key = ?,
+    `UPDATE review_requests SET exam_number = ?, published_score = ?, score_hundredths = ?, component = ?, payment_method = ?, proof_object_key = ?,
        proof_content_type = ?, status = 'PENDING_VERIFICATION', verified_by = NULL, verified_at = NULL, updated_at = ?
      WHERE id = ? AND status = 'NEEDS_UPDATE'`,
   )
-    .bind(score.text, score.hundredths, body.component, body.paymentMethod, key, type, now, row.id)
+    .bind(examNumber, score.text, score.hundredths, body.component, body.paymentMethod, key, type, now, row.id)
     .run();
   if (!res.meta.changes) throw new ApiError(409, 'Yêu cầu này hiện không thể chỉnh sửa.', 'NOT_EDITABLE');
+  // A student has one SBD per exam: keep every registration of this period consistent when it is corrected.
+  await c.env.DB.prepare('UPDATE review_requests SET exam_number = ? WHERE period_id = ? AND student_id = ? AND exam_number <> ?')
+    .bind(examNumber, row.periodId, row.studentId, examNumber)
+    .run();
   await c.env.DB.prepare(
     `INSERT INTO review_request_events (id, request_id, action, from_status, to_status, actor_user_id, message, created_at)
      VALUES (?, ?, 'RESUBMIT', 'NEEDS_UPDATE', 'PENDING_VERIFICATION', ?, '', ?)`,
@@ -368,7 +400,7 @@ requests.get('/:id/proof', async (c) => {
   return new Response(obj.body, {
     headers: {
       'Content-Type': type,
-      'Content-Disposition': download ? `attachment; filename="minh-chung-${String(row.studentNumber)}.${ext}"` : 'inline',
+      'Content-Disposition': download ? `attachment; filename="minh-chung-${String(row.examNumber).replace(/[^A-Za-z0-9]/g, '')}.${ext}"` : 'inline',
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
