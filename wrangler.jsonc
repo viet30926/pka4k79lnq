@@ -15,7 +15,7 @@
       "binding": "DB",
       "database_name": "pka4lnq-db",
       // Replace with the real D1 database ID (see README "Cloudflare setup").
-      "database_id": "8b09de0d-3d92-4b91-a717-9f7d785d0e16",
+      "database_id": "Nhap ID",
       "migrations_dir": "migrations"
     }
   ],
