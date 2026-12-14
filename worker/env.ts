@@ -17,6 +17,8 @@ export interface SessionUser {
   fullName: string;
   role: Role;
   mustChangePassword: boolean;
+  /** Sandbox account created from the admin system-test page. */
+  isDemo: boolean;
 }
 
 export interface AppEnv {

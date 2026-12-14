@@ -127,7 +127,7 @@ export function PeriodsPage() {
         : !items.length ? <Card><EmptyState icon={CalendarRange} title="Chưa có đợt phúc khảo" description="Tạo đợt đầu tiên để học sinh bắt đầu đăng ký." action={<Button icon={Plus} onClick={() => setEditing('new')}>Tạo đợt mới</Button>} /></Card>
         : <div className="grid gap-4 lg:grid-cols-2">{items.map((p) => (
           <Card key={p.id} className="flex flex-col p-5">
-            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-navy-900">{p.name}</h2><p className="text-sm text-muted">Năm học {p.academicYear}</p></div><PeriodBadge status={p.status} /></div>
+            <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold text-navy-900">{p.name}</h2><p className="text-sm text-muted">Năm học {p.academicYear}</p></div><div className="flex items-center gap-1.5">{p.isDemo && <Badge className="bg-amber-50 text-amber-800 ring-amber-200">DEMO</Badge>}<PeriodBadge status={p.status} /></div></div>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <div><dt className="text-muted">Hạn đăng ký</dt><dd className="font-medium text-navy-900">{formatVnDateTime(p.registrationDeadline)}</dd></div>
               <div><dt className="text-muted">Lệ phí / môn</dt><dd className="font-medium text-navy-900">{p.feeAmount ? formatVnd(p.feeAmount) : 'Miễn phí'}</dd></div>

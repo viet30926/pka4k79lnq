@@ -27,36 +27,41 @@ export async function loadStudentKeys(env: Env, className: string): Promise<Set<
   return new Set(results.map((r) => nameKey(r.n)));
 }
 
-async function uniqueUsername(env: Env, fullName: string): Promise<string> {
-  let base = nameKey(fullName).slice(0, 24);
-  if (base.length < 3) base = `hs${base}`;
-  const { results } = await env.DB.prepare('SELECT username FROM users WHERE username LIKE ?').bind(`${base}%`).all<{ username: string }>();
-  const taken = new Set(results.map((r) => r.username));
-  for (let i = 1; i <= 500; i++) {
-    const candidate = i === 1 ? base : `${base}${i}`;
-    if (!taken.has(candidate)) return candidate;
-  }
-  return `${base}${generatePassword(6).toLowerCase()}`;
+/** Next free `hs<N>` number: one above the highest number ever issued. */
+async function nextStudentNumber(env: Env): Promise<number> {
+  const row = await env.DB.prepare(
+    "SELECT MAX(CAST(SUBSTR(username, 3) AS INTEGER)) AS n FROM users WHERE role = 'STUDENT' AND username GLOB 'hs[0-9]*'",
+  ).first<{ n: number | null }>();
+  return (row?.n ?? 0) + 1;
 }
 
 /** Creates the user + student rows atomically. The plaintext password is returned only to the caller. */
 export async function createStudentAccount(env: Env, input: StudentInput): Promise<CreatedStudent> {
-  const username = await uniqueUsername(env, input.fullName);
   const password = generatePassword(10);
   const hash = await hashPassword(password, env.PBKDF2_ITERATIONS);
   const userId = crypto.randomUUID();
   const studentId = crypto.randomUUID();
   const now = nowIso();
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO users (id, username, password_hash, role, full_name, status, must_change_password, created_at, updated_at)
-       VALUES (?, ?, ?, 'STUDENT', ?, 'ACTIVE', 1, ?, ?)`,
-    ).bind(userId, username, hash, input.fullName, now, now),
-    // student_number is a legacy NOT NULL UNIQUE column (see migration 0003); the id keeps it unique.
-    env.DB.prepare(
-      `INSERT INTO students (id, user_id, student_number, full_name, class_name, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(studentId, userId, studentId, input.fullName, input.className, now, now),
-  ]);
-  return { studentId, userId, username, password };
+  let number = await nextStudentNumber(env);
+  for (let attempt = 0; ; attempt++) {
+    const username = `hs${number}`;
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO users (id, username, password_hash, role, full_name, status, must_change_password, created_at, updated_at)
+           VALUES (?, ?, ?, 'STUDENT', ?, 'ACTIVE', 1, ?, ?)`,
+        ).bind(userId, username, hash, input.fullName, now, now),
+        // student_number is a legacy NOT NULL UNIQUE column (see migration 0003); the id keeps it unique.
+        env.DB.prepare(
+          `INSERT INTO students (id, user_id, student_number, full_name, class_name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(studentId, userId, studentId, input.fullName, input.className, now, now),
+      ]);
+      return { studentId, userId, username, password };
+    } catch (e) {
+      // Another request took this number at the same moment: try the next one.
+      if (attempt >= 5 || !/UNIQUE/i.test(String(e))) throw e;
+      number = Math.max(number + 1, await nextStudentNumber(env));
+    }
+  }
 }

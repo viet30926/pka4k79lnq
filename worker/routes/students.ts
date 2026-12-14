@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { audit } from '../lib/audit';
 import { createStudentAccount, loadStudentKeys, nameKey } from '../lib/accounts';
 import { generatePassword, hashPassword } from '../lib/crypto';
+import { sortedIndices } from '../../shared/vietnamese';
 import { ApiError, intParam, likePattern, nowIso, parseJson } from '../lib/http';
 import { staffOnly } from '../middleware';
 
@@ -15,7 +16,7 @@ students.get('/', async (c) => {
   const status = c.req.query('status');
   const page = intParam(c.req.query('page'), 1, 1, 10_000);
   const pageSize = intParam(c.req.query('pageSize'), 20, 1, 100);
-  const where: string[] = [];
+  const where: string[] = ['u.is_demo = 0'];
   const params: unknown[] = [];
   if (q) {
     where.push(`(s.class_name LIKE ? ESCAPE '\\' OR s.full_name LIKE ? ESCAPE '\\' OR u.username LIKE ? ESCAPE '\\')`);
@@ -33,7 +34,7 @@ students.get('/', async (c) => {
     `SELECT s.id, s.full_name AS fullName, s.class_name AS className,
             u.username, u.status, u.must_change_password AS mustChangePassword, u.last_login_at AS lastLoginAt
      FROM students s JOIN users u ON u.id = s.user_id ${clause}
-     ORDER BY s.class_name, s.full_name, s.id LIMIT ? OFFSET ?`,
+     ORDER BY CASE WHEN u.username GLOB 'hs[0-9]*' THEN CAST(SUBSTR(u.username, 3) AS INTEGER) ELSE 2147483647 END, s.full_name, s.id LIMIT ? OFFSET ?`,
   )
     .bind(...params, pageSize, (page - 1) * pageSize)
     .all();
@@ -82,18 +83,16 @@ students.post('/preview', async (c) => {
 students.post('/bulk', async (c) => {
   const body = await parseJson(c, bulkStudentsSchema);
   const checks = await checkRows(c, body.students);
-  const results: Array<RowCheck & { username?: string; initialPassword?: string }> = [];
-  for (const [i, row] of body.students.entries()) {
+  const results: Array<RowCheck & { username?: string; initialPassword?: string }> = checks.map((c) => ({ ...c }));
+  // Accounts are numbered hs1, hs2… in Vietnamese alphabetical order (given name first), so create them in that order.
+  for (const i of sortedIndices(body.students.map((r) => r.fullName))) {
     const check = checks[i]!;
-    if (!check.ok) {
-      results.push(check);
-      continue;
-    }
+    if (!check.ok) continue;
     try {
-      const created = await createStudentAccount(c.env, row);
-      results.push({ ...check, username: created.username, initialPassword: created.password });
+      const created = await createStudentAccount(c.env, body.students[i]!);
+      results[i] = { ...check, username: created.username, initialPassword: created.password };
     } catch {
-      results.push({ ...check, ok: false, error: 'Không thể tạo tài khoản (có thể bị trùng).' });
+      results[i] = { ...check, ok: false, error: 'Không thể tạo tài khoản. Vui lòng thử lại.' };
     }
   }
   const createdCount = results.filter((r) => r.ok).length;

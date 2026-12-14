@@ -1,7 +1,7 @@
 import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  BookOpen, CalendarRange, ClipboardCheck, FileSpreadsheet, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, ScrollText,
+  BookOpen, CalendarRange, ClipboardCheck, FileSpreadsheet, FlaskConical, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, ScrollText,
   ShieldCheck, UserCog, X, FilePlus2, ListChecks, type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -31,6 +31,7 @@ NAV.ADMIN = [
   { title: 'Quản trị', items: [
     { to: '/users', label: 'Tài khoản nhân sự', icon: UserCog },
     { to: '/audit', label: 'Nhật ký hoạt động', icon: ScrollText },
+    { to: '/system-test', label: 'Kiểm thử hệ thống', icon: FlaskConical },
   ] },
 ];
 

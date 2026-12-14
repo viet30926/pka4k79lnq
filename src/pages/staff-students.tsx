@@ -7,6 +7,7 @@ import type { Page, StudentRow } from '@/lib/types';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorState, Field, Input, Modal, Notice, PageHeader, Pagination, Select, TableSkeleton, useToast } from '@/components/ui';
 import { studentInputSchema } from '../../shared/schemas';
 import { formatVnDateTime } from '../../shared/time';
+import { compareVietnameseNames } from '../../shared/vietnamese';
 
 function CredentialBox({ items, title }: { items: Credential[]; title: string }) {
   const toast = useToast();
@@ -44,10 +45,17 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
       if (!parsed.length) throw new Error('Tệp không có dữ liệu.');
       if (parsed.length > 500) throw new Error('Tối đa 500 học sinh mỗi lần nhập.');
       // Local validation first, then server-side duplicate check against existing students.
+      // Sorted alphabetically (given name first) so accounts are numbered hs1, hs2… in class-list order.
       const local: PreviewRow[] = parsed.map((r) => {
         const v = studentInputSchema.safeParse(r);
         return { ...r, ok: v.success, error: v.success ? undefined : v.error.issues[0]?.message };
-      });
+      }).sort((x, y) => compareVietnameseNames(x.fullName, y.fullName));
+      const seenNames = new Set<string>();
+      for (const r of local) {
+        const key = `${r.className.toLowerCase()}|${r.fullName.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+        if (r.ok && seenNames.has(key)) { r.ok = false; r.error = 'Trùng họ tên trong danh sách.'; }
+        seenNames.add(key);
+      }
       const valid = local.filter((r) => r.ok);
       // Whole list goes in one request so duplicate names inside the file are detected too (max 100 per call).
       for (let i = 0; i < valid.length; i += 100) {
@@ -80,7 +88,7 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
 
   const okCount = rows.filter((r) => r.ok).length;
   return (
-    <Modal open={open} onClose={close} wide title="Nhập danh sách học sinh" description="Tệp CSV hoặc XLSX có các cột: Họ và tên, Lớp (tùy chọn). Học sinh tự nhập SBD khi đăng ký phúc khảo."
+    <Modal open={open} onClose={close} wide title="Nhập danh sách học sinh" description="Tệp CSV hoặc XLSX có các cột: Họ và tên, Lớp (tùy chọn). Tài khoản được đánh số hs1, hs2… theo thứ tự bảng chữ cái của tên. Học sinh tự nhập SBD khi đăng ký phúc khảo."
       footer={creds ? <Button onClick={close}>Hoàn tất</Button> : <><Button variant="secondary" onClick={close}>Hủy</Button><Button disabled={!okCount} loading={busy && rows.length > 0} onClick={importNow}>Tạo {okCount} tài khoản</Button></>}>
       <input ref={ref} type="file" accept=".csv,.xlsx,text/csv" className="sr-only" aria-label="Chọn tệp danh sách học sinh" onChange={(e) => { const f = e.target.files?.[0]; if (f) void load(f); e.target.value = ''; }} />
       {error && <div className="mb-3"><Notice tone="error">{error}</Notice></div>}
@@ -131,7 +139,7 @@ function StudentForm({ student, open, onClose, onSaved }: { student: StudentRow 
         {errors._ && <Notice tone="error">{errors._}</Notice>}
         <Field label="Họ và tên" required error={errors.fullName}>{(id, inv) => <Input id={id} aria-invalid={inv} value={v.fullName} onChange={(e) => setV({ ...v, fullName: e.target.value })} />}</Field>
         <Field label="Lớp" error={errors.className}>{(id) => <Input id={id} value={v.className} onChange={(e) => setV({ ...v, className: e.target.value })} />}</Field>
-        {!student && <p className="text-xs text-muted">SBD do học sinh tự nhập khi đăng ký phúc khảo. Tên đăng nhập và mật khẩu ban đầu được tạo tự động.</p>}
+        {!student && <p className="text-xs text-muted">SBD do học sinh tự nhập khi đăng ký phúc khảo. Tên đăng nhập (hs + số thứ tự kế tiếp) và mật khẩu ban đầu được tạo tự động.</p>}
       </form>
     </Modal>
   );

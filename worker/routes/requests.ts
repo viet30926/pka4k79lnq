@@ -85,6 +85,7 @@ requests.get('/', async (c) => {
       params.push(q[param]);
     }
   }
+  if (user.role !== 'STUDENT' && !q.periodId) where.push('p.is_demo = 0'); // sandbox data stays out of the combined view
   if (q.q?.trim() && user.role !== 'STUDENT') {
     where.push(`(r.exam_number LIKE ? ESCAPE '\\' OR st.full_name LIKE ? ESCAPE '\\')`);
     const p = likePattern(q.q.trim());
@@ -98,7 +99,7 @@ requests.get('/', async (c) => {
   const total =
     (
       await c.env.DB.prepare(
-        `SELECT COUNT(*) AS n FROM review_requests r JOIN students st ON st.id = r.student_id JOIN subjects sb ON sb.id = r.subject_id ${clause}`,
+        `SELECT COUNT(*) AS n FROM review_requests r JOIN students st ON st.id = r.student_id JOIN exam_periods p ON p.id = r.period_id JOIN subjects sb ON sb.id = r.subject_id ${clause}`,
       )
         .bind(...params)
         .first<{ n: number }>()
@@ -121,6 +122,8 @@ requests.get('/summary', async (c) => {
   if (periodId && user.role !== 'STUDENT') {
     where.push('period_id = ?');
     params.push(periodId);
+  } else if (user.role !== 'STUDENT') {
+    where.push('period_id NOT IN (SELECT id FROM exam_periods WHERE is_demo = 1)');
   }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const row = await c.env.DB.prepare(
@@ -136,7 +139,7 @@ requests.get('/summary', async (c) => {
   const totalStudents =
     user.role === 'STUDENT'
       ? undefined
-      : (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM students s JOIN users u ON u.id = s.user_id WHERE u.status = 'ACTIVE'").first<{ n: number }>())?.n ?? 0;
+      : (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM students s JOIN users u ON u.id = s.user_id WHERE u.status = 'ACTIVE' AND u.is_demo = 0").first<{ n: number }>())?.n ?? 0;
   return c.json({ ...row, totalStudents });
 });
 
@@ -174,11 +177,11 @@ async function readPayload(c: Context<AppEnv>): Promise<{ payload: unknown; file
   return { payload, file: form.get('proof') };
 }
 
-async function fetchPeriodForStudent(env: Env, periodId: string) {
-  const period = await env.DB.prepare('SELECT id, name, status, registration_deadline AS registrationDeadline FROM exam_periods WHERE id = ?')
+async function fetchPeriodForStudent(env: Env, periodId: string, isDemo: boolean) {
+  const period = await env.DB.prepare('SELECT id, name, status, registration_deadline AS registrationDeadline, is_demo AS isDemo FROM exam_periods WHERE id = ?')
     .bind(periodId)
-    .first<{ id: string; name: string; status: string; registrationDeadline: string }>();
-  if (!period || period.status === 'DRAFT') throw new ApiError(404, 'Không tìm thấy đợt phúc khảo.', 'NOT_FOUND');
+    .first<{ id: string; name: string; status: string; registrationDeadline: string; isDemo: number }>();
+  if (!period || period.status === 'DRAFT' || (period.isDemo === 1) !== isDemo) throw new ApiError(404, 'Không tìm thấy đợt phúc khảo.', 'NOT_FOUND');
   // Server-side deadline enforcement (server clock, absolute instants — timezone independent).
   if (!isAccepting(period)) {
     throw new ApiError(403, 'Đợt phúc khảo đã đóng hoặc đã hết hạn đăng ký.', 'REGISTRATION_CLOSED');
@@ -191,7 +194,7 @@ requests.post('/', studentOnly, async (c) => {
   const studentId = await currentStudentId(c.env, user.id); // identity comes from the session, never the client
   const { payload, file } = await readPayload(c);
   const body = parseWith(submitRequestsSchema, payload);
-  const period = await fetchPeriodForStudent(c.env, body.periodId);
+  const period = await fetchPeriodForStudent(c.env, body.periodId, user.isDemo);
 
   const subjectIds = body.items.map((i) => i.subjectId);
   if (new Set(subjectIds).size !== subjectIds.length) throw new ApiError(400, 'Mỗi môn chỉ được đăng ký một lần.', 'DUPLICATE_IN_REQUEST');
@@ -289,7 +292,7 @@ requests.post('/:id/resubmit', studentOnly, async (c) => {
   const { payload, file } = await readPayload(c);
   const body = parseWith(resubmitRequestSchema, payload);
   if (row.status !== 'NEEDS_UPDATE') throw new ApiError(409, 'Yêu cầu này hiện không thể chỉnh sửa.', 'NOT_EDITABLE');
-  await fetchPeriodForStudent(c.env, row.periodId as string);
+  await fetchPeriodForStudent(c.env, row.periodId as string, user.isDemo);
 
   const score = parseScore(body.publishedScore);
   if (!score.ok) throw new ApiError(400, score.error, 'VALIDATION');

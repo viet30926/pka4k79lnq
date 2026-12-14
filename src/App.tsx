@@ -16,6 +16,7 @@ const PeriodsPage = lazyNamed(() => import('@/pages/staff-periods'), 'PeriodsPag
 const SubjectsPage = lazyNamed(() => import('@/pages/staff-periods'), 'SubjectsPage');
 const StudentsPage = lazyNamed(() => import('@/pages/staff-students'), 'StudentsPage');
 const UsersPage = lazyNamed(() => import('@/pages/admin'), 'UsersPage');
+const SystemTestPage = lazyNamed(() => import('@/pages/system-test'), 'SystemTestPage');
 const AuditPage = lazyNamed(() => import('@/pages/admin'), 'AuditPage');
 
 function Protected({ roles, children }: { roles?: Array<'ADMIN' | 'TEACHER' | 'STUDENT'>; children: React.ReactNode }) {
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="subjects" element={<Protected roles={[...staff]}><SubjectsPage /></Protected>} />
         <Route path="export" element={<Protected roles={[...staff]}><ExportPage /></Protected>} />
         <Route path="users" element={<Protected roles={['ADMIN']}><UsersPage /></Protected>} />
+        <Route path="system-test" element={<Protected roles={['ADMIN']}><SystemTestPage /></Protected>} />
         <Route path="audit" element={<Protected roles={['ADMIN']}><AuditPage /></Protected>} />
         <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

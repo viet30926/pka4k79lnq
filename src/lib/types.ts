@@ -9,6 +9,7 @@ export interface User {
 }
 export interface Subject { id: string; name: string; isActive?: boolean }
 export interface Period {
+  isDemo?: boolean;
   id: string;
   name: string;
   academicYear: string;

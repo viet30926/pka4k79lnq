@@ -87,3 +87,11 @@ describe('formatVnDateTime', () => {
     expect(formatVnDateTime(null)).toBe('—');
   });
 });
+
+describe('Vietnamese name ordering', () => {
+  it('sorts by given name, then middle name, then surname', async () => {
+    const { compareVietnameseNames } = await import('../shared/vietnamese');
+    const names = ['Trần Văn Dũng', 'Nguyễn Văn Bình', 'Lê Thị Bình', 'Đỗ Minh Đăng', 'Phạm Đức Anh', 'Lê Thị Bình', 'Hoàng Ánh'];
+    expect([...names].sort(compareVietnameseNames)).toEqual(['Phạm Đức Anh', 'Hoàng Ánh', 'Lê Thị Bình', 'Lê Thị Bình', 'Nguyễn Văn Bình', 'Trần Văn Dũng', 'Đỗ Minh Đăng']);
+  });
+});

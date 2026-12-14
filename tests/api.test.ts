@@ -153,12 +153,24 @@ describe('student accounts', () => {
     expect((await teacher.post('/api/students', { fullName: '', className: '12A4' })).status).toBe(400);
   });
 
-  it('generates readable unique usernames from names', async () => {
-    const rows = await ctx.db.prepare("SELECT username FROM users WHERE role = 'STUDENT'").all<{ username: string }>();
-    const names = rows.results.map((r) => r.username);
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain('nguyenvanhople');
-    expect(names.every((n) => /^[a-z0-9]{3,30}$/.test(n))).toBe(true);
+  it('numbers usernames hs1, hs2… in Vietnamese alphabetical order of the given name', async () => {
+    // The 12 imported students (A…L) were created out of order in the request but numbered by name.
+    expect(accounts.map((a) => a.username)).toEqual(Array.from({ length: 12 }, (_, i) => `hs${i + 1}`));
+    const shuffled = await teacher.post('/api/students/bulk', {
+      students: [
+        { fullName: 'Trần Văn Dũng', className: '12B1' },
+        { fullName: 'Lê Thị Bình', className: '12B1' },
+        { fullName: 'Nguyễn Văn Bình', className: '12B1' }, // same given name: middle name decides (Thị < Văn)
+        { fullName: 'Phạm Đức Anh', className: '12B1' },
+        { fullName: 'Đỗ Minh Đăng', className: '12B1' },
+      ],
+    });
+    const byName = Object.fromEntries(shuffled.data.results.map((r: any, i: number) => [['Dung', 'LeBinh', 'NguyenBinh', 'Anh', 'Dang'][i], r.username]));
+    const order = ['Anh', 'LeBinh', 'NguyenBinh', 'Dung', 'Dang'].map((k) => Number(byName[k].slice(2)));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(Object.values(byName)).size).toBe(5);
+    const all = await ctx.db.prepare("SELECT username FROM users WHERE role = 'STUDENT'").all<{ username: string }>();
+    expect(all.results.every((r) => /^hs[1-9]\d*$/.test(r.username))).toBe(true);
   });
 
   it('keeps student accounts away from teacher routes', async () => {
@@ -383,5 +395,67 @@ describe('teacher verification and export data', () => {
     expect(sum.total).toBe(4);
     expect(sum.verified).toBe(1);
     expect(sum).toMatchObject({ pending: 2, needsUpdate: 1, rejected: 0 }); // Văn resubmitted, Anh reopened
+  });
+});
+
+describe('admin system test and demo sandbox', () => {
+  let demoPassword = '';
+
+  it('is restricted to administrators and reports health', async () => {
+    expect((await teacher.get('/api/admin/diagnostics')).status).toBe(403);
+    expect((await (await loginStudent(2)).get('/api/admin/demo')).status).toBe(403);
+    const res = await admin.get('/api/admin/diagnostics');
+    expect(res.status).toBe(200);
+    const byId = Object.fromEntries(res.data.checks.map((c: any) => [c.id, c]));
+    for (const id of ['db-read', 'db-write', 'migrations', 'r2', 'hash']) expect(byId[id].status).toBe('ok');
+    expect(res.data.counts.students).toBeGreaterThan(10);
+  });
+
+  it('creates an isolated demo sandbox that never leaks into real data', async () => {
+    const before = (await teacher.get('/api/requests/summary')).data;
+    const created = await admin.post('/api/admin/demo');
+    expect(created.status).toBe(201);
+    demoPassword = created.data.password;
+    expect(created.data.accounts).toHaveLength(6);
+    expect(created.data.accounts[0].username).toBe('demo1');
+
+    // Hidden from real aggregates and lists.
+    expect((await teacher.get('/api/requests/summary')).data).toMatchObject({ total: before.total, totalStudents: before.totalStudents });
+    expect((await teacher.get('/api/students?pageSize=100')).data.items.some((s: any) => s.username.startsWith('demo'))).toBe(false);
+    expect((await teacher.get('/api/requests?pageSize=100')).data.total).toBe(before.total);
+    const demoPeriod = (await teacher.get('/api/periods')).data.items.find((p: any) => p.isDemo);
+    expect(demoPeriod.name).toContain('DEMO');
+    // …but visible when the demo period is selected, so teachers can practise verifying it.
+    expect((await teacher.get(`/api/requests?periodId=${demoPeriod.id}`)).data.total).toBe(5);
+
+    // Demo students only see the demo period; real students never see it or register in it.
+    const demo = new Client(ctx);
+    expect((await demo.login('demo6', demoPassword)).data.user.mustChangePassword).toBe(false);
+    const visible = (await demo.get('/api/periods')).data.items;
+    expect(visible.map((p: any) => p.id)).toEqual([demoPeriod.id]);
+    const real = await loginStudent(2);
+    expect((await real.get('/api/periods')).data.items.every((p: any) => !p.isDemo)).toBe(true);
+    expect((await real.get(`/api/periods/${demoPeriod.id}`)).status).toBe(404);
+    const toanDemo = demoPeriod.subjects[0].id;
+    const sneak = await real.call('POST', '/api/requests', proofForm({ periodId: demoPeriod.id, examNumber: '555555', paymentMethod: 'CASH', items: [{ subjectId: toanDemo, publishedScore: '5', component: 'ESSAY' }] }));
+    expect(sneak.status).toBe(404);
+    const own = await demo.call('POST', '/api/requests', proofForm({ periodId: demoPeriod.id, examNumber: '900066', paymentMethod: 'CASH', items: [{ subjectId: toanDemo, publishedScore: '6,5', component: 'ESSAY' }] }));
+    expect(own.status).toBe(201);
+    const realPeriodAsDemo = await demo.call('POST', '/api/requests', proofForm({ periodId, examNumber: '900066', paymentMethod: 'CASH', items: [{ subjectId: toan, publishedScore: '6,5', component: 'ESSAY' }] }));
+    expect(realPeriodAsDemo.status).toBe(404);
+  });
+
+  it('resets demo passwords, re-creates cleanly and wipes everything', async () => {
+    const reset = await admin.post('/api/admin/demo/reset-password');
+    expect(reset.data.password).not.toBe(demoPassword);
+    expect((await new Client(ctx).login('demo1', demoPassword)).status).toBe(401);
+    expect((await new Client(ctx).login('demo1', reset.data.password)).status).toBe(200);
+    expect((await admin.post('/api/admin/demo')).status).toBe(201); // recreate replaces the old sandbox
+    expect((await ctx.db.prepare('SELECT COUNT(*) AS n FROM exam_periods WHERE is_demo = 1').first<{ n: number }>())?.n).toBe(1);
+    expect((await admin.call('DELETE', '/api/admin/demo')).status).toBe(200);
+    const left = await ctx.db.prepare('SELECT (SELECT COUNT(*) FROM users WHERE is_demo = 1) AS u, (SELECT COUNT(*) FROM exam_periods WHERE is_demo = 1) AS p, (SELECT COUNT(*) FROM review_requests WHERE exam_number LIKE ?) AS r').bind('9000%').first<any>();
+    expect(left).toEqual({ u: 0, p: 0, r: 0 });
+    expect((await admin.get('/api/admin/demo')).data.exists).toBe(false);
+    expect((await teacher.get('/api/requests/summary')).data.total).toBe(4);
   });
 });

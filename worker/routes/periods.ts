@@ -24,6 +24,7 @@ interface PeriodRow {
   transferDescription: string;
   qrObjectKey: string | null;
   createdAt: string;
+  isDemo: number;
   requestCount?: number;
 }
 
@@ -31,7 +32,7 @@ const SELECT = `SELECT p.id, p.name, p.academic_year AS academicYear, p.descript
   p.registration_deadline AS registrationDeadline, p.status, p.fee_amount AS feeAmount,
   p.payment_instructions AS paymentInstructions, p.bank_name AS bankName, p.account_holder AS accountHolder,
   p.account_number AS accountNumber, p.transfer_description AS transferDescription,
-  p.qr_object_key AS qrObjectKey, p.created_at AS createdAt,
+  p.qr_object_key AS qrObjectKey, p.created_at AS createdAt, p.is_demo AS isDemo,
   (SELECT COUNT(*) FROM review_requests r WHERE r.period_id = p.id) AS requestCount
   FROM exam_periods p`;
 
@@ -59,9 +60,10 @@ async function loadSubjects(env: Env, periodIds: string[]) {
 }
 
 function toDto(p: PeriodRow, subjects: { id: string; name: string }[], staff: boolean) {
-  const { qrObjectKey, requestCount, ...rest } = p;
+  const { qrObjectKey, requestCount, isDemo, ...rest } = p;
   return {
     ...rest,
+    isDemo: isDemo === 1,
     hasQr: !!qrObjectKey,
     subjects,
     isAccepting: isAccepting(p),
@@ -70,9 +72,12 @@ function toDto(p: PeriodRow, subjects: { id: string; name: string }[], staff: bo
 }
 
 periods.get('/', async (c) => {
-  const staff = c.get('user').role !== 'STUDENT';
-  const { results } = await c.env.DB.prepare(
-    `${SELECT} ${staff ? '' : "WHERE p.status = 'OPEN'"} ORDER BY p.created_at DESC`,
+  const user = c.get('user');
+  const staff = user.role !== 'STUDENT';
+  // Students only see open periods of their own kind: real students never see sandbox periods and vice versa.
+  const { results } = await (staff
+    ? c.env.DB.prepare(`${SELECT} ORDER BY p.created_at DESC`)
+    : c.env.DB.prepare(`${SELECT} WHERE p.status = 'OPEN' AND p.is_demo = ? ORDER BY p.created_at DESC`).bind(user.isDemo ? 1 : 0)
   ).all<PeriodRow>();
   const subs = await loadSubjects(c.env, results.map((r) => r.id));
   return c.json({ items: results.map((r) => toDto(r, subs.get(r.id) ?? [], staff)) });
@@ -87,7 +92,7 @@ async function findPeriod(c: { env: Env }, id: string): Promise<PeriodRow> {
 periods.get('/:id', async (c) => {
   const staff = c.get('user').role !== 'STUDENT';
   const row = await findPeriod(c, c.req.param('id'));
-  if (!staff && row.status !== 'OPEN') throw new ApiError(404, 'Không tìm thấy đợt phúc khảo.', 'NOT_FOUND');
+  if (!staff && (row.status !== 'OPEN' || (row.isDemo === 1) !== c.get('user').isDemo)) throw new ApiError(404, 'Không tìm thấy đợt phúc khảo.', 'NOT_FOUND');
   const subs = await loadSubjects(c.env, [row.id]);
   return c.json(toDto(row, subs.get(row.id) ?? [], staff));
 });
@@ -199,7 +204,7 @@ periods.delete('/:id/qr', staffOnly, async (c) => {
 periods.get('/:id/qr', async (c) => {
   const staff = c.get('user').role !== 'STUDENT';
   const period = await findPeriod(c, c.req.param('id'));
-  if ((!staff && period.status !== 'OPEN') || !period.qrObjectKey) throw new ApiError(404, 'Không có ảnh QR.', 'NOT_FOUND');
+  if ((!staff && (period.status !== 'OPEN' || (period.isDemo === 1) !== c.get('user').isDemo)) || !period.qrObjectKey) throw new ApiError(404, 'Không có ảnh QR.', 'NOT_FOUND');
   const obj = await c.env.UPLOADS.get(period.qrObjectKey);
   if (!obj) throw new ApiError(404, 'Không có ảnh QR.', 'NOT_FOUND');
   return new Response(obj.body, {
