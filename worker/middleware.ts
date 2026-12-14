@@ -63,12 +63,12 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!token) throw new ApiError(401, 'Vui lòng đăng nhập để tiếp tục.', 'UNAUTHENTICATED');
   const sessionId = await sha256Hex(token);
   const row = await c.env.DB.prepare(
-    `SELECT s.csrf_token AS csrf, u.id, u.username, u.full_name AS fullName, u.role, u.must_change_password AS mustChange
+    `SELECT s.csrf_token AS csrf, u.id, u.username, u.full_name AS fullName, u.role, u.must_change_password AS mustChange, u.is_demo AS isDemo
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ? AND u.status = 'ACTIVE'`,
   )
     .bind(sessionId, nowIso())
-    .first<{ csrf: string; id: string; username: string; fullName: string; role: Role; mustChange: number }>();
+    .first<{ csrf: string; id: string; username: string; fullName: string; role: Role; mustChange: number; isDemo: number }>();
   if (!row) {
     clearSessionCookie(c);
     throw new ApiError(401, 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 'UNAUTHENTICATED');
@@ -83,6 +83,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     fullName: row.fullName,
     role: row.role,
     mustChangePassword: row.mustChange === 1,
+    isDemo: row.isDemo === 1,
   };
   if (user.mustChangePassword && !PASSWORD_CHANGE_ALLOWED.has(new URL(c.req.url).pathname)) {
     throw new ApiError(403, 'Bạn cần đổi mật khẩu trước khi tiếp tục.', 'PASSWORD_CHANGE_REQUIRED');

@@ -1,13 +1,23 @@
+import { lazy, type ComponentType } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { AppShell } from '@/components/AppShell';
 import { Skeleton } from '@/components/ui';
 import { AccountPage, LoginPage, SetupPage } from '@/pages/Auth';
-import { MyRequestsPage, RegisterPage, StudentDashboard } from '@/pages/student';
-import { ExportPage, RequestsPage, StaffDashboard } from '@/pages/staff-requests';
-import { PeriodsPage, SubjectsPage } from '@/pages/staff-periods';
-import { StudentsPage } from '@/pages/staff-students';
-import { AuditPage, UsersPage } from '@/pages/admin';
+const lazyNamed = <T extends Record<string, ComponentType<any>>>(load: () => Promise<T>, name: keyof T) =>
+  lazy(async () => ({ default: (await load())[name] as ComponentType }));
+const StudentDashboard = lazyNamed(() => import('@/pages/student'), 'StudentDashboard');
+const RegisterPage = lazyNamed(() => import('@/pages/student'), 'RegisterPage');
+const MyRequestsPage = lazyNamed(() => import('@/pages/student'), 'MyRequestsPage');
+const StaffDashboard = lazyNamed(() => import('@/pages/staff-requests'), 'StaffDashboard');
+const RequestsPage = lazyNamed(() => import('@/pages/staff-requests'), 'RequestsPage');
+const ExportPage = lazyNamed(() => import('@/pages/staff-requests'), 'ExportPage');
+const PeriodsPage = lazyNamed(() => import('@/pages/staff-periods'), 'PeriodsPage');
+const SubjectsPage = lazyNamed(() => import('@/pages/staff-periods'), 'SubjectsPage');
+const StudentsPage = lazyNamed(() => import('@/pages/staff-students'), 'StudentsPage');
+const UsersPage = lazyNamed(() => import('@/pages/admin'), 'UsersPage');
+const SystemTestPage = lazyNamed(() => import('@/pages/system-test'), 'SystemTestPage');
+const AuditPage = lazyNamed(() => import('@/pages/admin'), 'AuditPage');
 
 function Protected({ roles, children }: { roles?: Array<'ADMIN' | 'TEACHER' | 'STUDENT'>; children: React.ReactNode }) {
   const { user } = useAuth();
@@ -44,6 +54,7 @@ export default function App() {
         <Route path="subjects" element={<Protected roles={[...staff]}><SubjectsPage /></Protected>} />
         <Route path="export" element={<Protected roles={[...staff]}><ExportPage /></Protected>} />
         <Route path="users" element={<Protected roles={['ADMIN']}><UsersPage /></Protected>} />
+        <Route path="system-test" element={<Protected roles={['ADMIN']}><SystemTestPage /></Protected>} />
         <Route path="audit" element={<Protected roles={['ADMIN']}><AuditPage /></Protected>} />
         <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

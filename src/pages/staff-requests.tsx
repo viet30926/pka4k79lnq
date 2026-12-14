@@ -36,7 +36,7 @@ export function StaffDashboard() {
         {pending.loading ? <TableSkeleton rows={4} /> : pending.error ? <ErrorState message={pending.error} onRetry={pending.reload} />
           : !pending.data?.items.length ? <EmptyState icon={CheckCircle2} title="Không có yêu cầu nào đang chờ" description="Tất cả yêu cầu đã được xử lý." />
           : <ul className="divide-y divide-line">{pending.data.items.map((r) => (
-            <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-3.5"><div className="min-w-0"><p className="truncate font-medium text-navy-900">{r.studentName} <span className="font-normal text-muted">· {r.studentNumber}</span></p><p className="truncate text-xs text-muted">{r.subjectName} · {r.periodName} · {formatVnDateTime(r.createdAt)}</p></div><StatusBadge status={r.status} /></li>))}</ul>}
+            <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-3.5"><div className="min-w-0"><p className="truncate font-medium text-navy-900">{r.studentName} <span className="font-normal text-muted">· {r.examNumber}</span></p><p className="truncate text-xs text-muted">{r.subjectName} · {r.periodName} · {formatVnDateTime(r.createdAt)}</p></div><StatusBadge status={r.status} /></li>))}</ul>}
       </Card>
     </>
   );
@@ -69,7 +69,7 @@ function DetailModal({ id, onClose, onChanged }: { id: string | null; onClose: (
       toast.success('Đã cập nhật yêu cầu.'); setPending(null); setMessage(''); setNote(''); detail.reload(); onChanged();
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Không thể thực hiện.'); } finally { setBusy(false); }
   };
-  const info: [string, string][] = r ? [['SBD', r.studentNumber], ['Họ và tên', r.studentName], ['Lớp', r.className], ['Đợt', `${r.periodName} · ${r.academicYear}`], ['Môn thi', r.subjectName], ['Điểm đã công bố', r.publishedScore], ['Phần thi phúc khảo', COMPONENT_LABELS[r.component]], ['Hình thức thanh toán', PAYMENT_METHOD_LABELS[r.paymentMethod]], ['Thời gian đăng ký', formatVnDateTime(r.createdAt)]] : [];
+  const info: [string, string][] = r ? [['SBD', r.examNumber], ['Họ và tên', r.studentName], ['Lớp', r.className], ['Đợt', `${r.periodName} · ${r.academicYear}`], ['Môn thi', r.subjectName], ['Điểm đã công bố', r.publishedScore], ['Phần thi phúc khảo', COMPONENT_LABELS[r.component]], ['Hình thức thanh toán', PAYMENT_METHOD_LABELS[r.paymentMethod]], ['Thời gian đăng ký', formatVnDateTime(r.createdAt)]] : [];
   return (
     <Modal open={!!id} onClose={close} wide title="Chi tiết đăng ký" description={r ? `${r.studentName} · ${r.subjectName}` : undefined}
       footer={r && !pending ? <>{ACTIONS.filter((a) => a.from.includes(r.status)).map((a) => <Button key={a.action} variant={a.variant} icon={a.icon} onClick={() => setPending(a.action)}>{a.label}</Button>)}</> : undefined}>
@@ -137,12 +137,12 @@ export function RequestsPage() {
             <div className={cn('hidden overflow-x-auto md:block', list.loading && 'opacity-60')}>
               <table className="w-full min-w-[900px] text-sm">
                 <thead className="bg-slate-50"><tr>
-                  <th className={th}>STT</th>{sortable('studentNumber', 'SBD')}{sortable('studentName', 'Họ và tên')}{sortable('subject', 'Môn thi')}{sortable('score', 'Điểm đã công bố')}
+                  <th className={th}>STT</th>{sortable('examNumber', 'SBD')}{sortable('studentName', 'Họ và tên')}{sortable('subject', 'Môn thi')}{sortable('score', 'Điểm đã công bố')}
                   <th className={th}>Phần thi phúc khảo</th><th className={th}>Hình thức thanh toán</th><th className={th}>Hóa đơn</th>{sortable('status', 'Trạng thái')}{sortable('createdAt', 'Thời gian đăng ký')}<th className={th}>Thao tác</th></tr></thead>
                 <tbody className="divide-y divide-line">{items.map((r, i) => (
                   <tr key={r.id} className="hover:bg-brand-50/40">
                     <td className="px-3 py-3 tabular-nums text-muted">{(page - 1) * pageSize + i + 1}</td>
-                    <td className="px-3 py-3 font-medium tabular-nums text-navy-900">{r.studentNumber}</td>
+                    <td className="px-3 py-3 font-medium tabular-nums text-navy-900">{r.examNumber}</td>
                     <td className="px-3 py-3">{r.studentName}</td><td className="px-3 py-3">{r.subjectName}</td>
                     <td className="px-3 py-3 tabular-nums">{r.publishedScore}</td><td className="px-3 py-3">{COMPONENT_LABELS[r.component]}</td><td className="px-3 py-3">{PAYMENT_METHOD_LABELS[r.paymentMethod]}</td>
                     <td className="px-3 py-3">{r.hasProof ? <button type="button" onClick={() => setOpenId(r.id)} className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-brand-600 hover:underline"><ImageIcon className="size-4" />Xem ảnh</button> : <span className="text-muted">—</span>}</td>
@@ -153,7 +153,7 @@ export function RequestsPage() {
             <ul className="divide-y divide-line md:hidden">{items.map((r) => (
               <li key={r.id}><button type="button" onClick={() => setOpenId(r.id)} className="block w-full space-y-1.5 p-4 text-left">
                 <div className="flex items-start justify-between gap-2"><p className="font-medium text-navy-900">{r.studentName}</p><StatusBadge status={r.status} /></div>
-                <p className="text-sm text-muted">SBD {r.studentNumber} · {r.subjectName} · {r.publishedScore}</p>
+                <p className="text-sm text-muted">SBD {r.examNumber} · {r.subjectName} · {r.publishedScore}</p>
                 <p className="text-xs text-muted">{COMPONENT_LABELS[r.component]} · {PAYMENT_METHOD_LABELS[r.paymentMethod]} · {formatVnDateTime(r.createdAt)}</p></button></li>))}</ul>
             <Pagination page={page} pageSize={pageSize} total={list.data?.total ?? 0} onPage={setPage} />
           </>}

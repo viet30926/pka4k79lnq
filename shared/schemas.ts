@@ -45,18 +45,21 @@ export const setupSchema = z.object({
   password: passwordSchema,
 });
 
+/** Exam numbers (SBD) change with every exam, so they are entered by students per registration. */
+export const examNumberSchema = z
+  .string({ error: 'Vui lòng nhập SBD.' })
+  .trim()
+  .regex(/^[A-Za-z0-9]{3,20}$/, 'SBD gồm 3–20 ký tự chữ hoặc số (không dấu, không khoảng trắng).');
+
 export const studentInputSchema = z.object({
-  studentNumber: z
-    .string({ error: 'SBD không hợp lệ.' })
-    .trim()
-    .regex(/^[A-Za-z0-9]{3,20}$/, 'SBD gồm 3–20 ký tự chữ hoặc số.'),
   fullName: trimmed(100, 'họ và tên'),
-  className: z.string().trim().min(1).max(20).default('12A4'),
+  className: z.string().trim().min(1, 'Vui lòng nhập lớp.').max(20).default('12A4'),
 });
 export type StudentInput = z.infer<typeof studentInputSchema>;
 
+export const studentCreateSchema = studentInputSchema.extend({ allowDuplicateName: z.boolean().optional() });
+
 export const studentUpdateSchema = z.object({
-  studentNumber: studentInputSchema.shape.studentNumber.optional(),
   fullName: trimmed(100, 'họ và tên').optional(),
   className: z.string().trim().min(1).max(20).optional(),
   status: z.enum(['ACTIVE', 'DISABLED']).optional(),
@@ -118,12 +121,14 @@ export const requestItemSchema = z.object({
 
 export const submitRequestsSchema = z.object({
   periodId: z.string().min(1, 'Vui lòng chọn đợt phúc khảo.'),
+  examNumber: examNumberSchema,
   paymentMethod: z.enum(PAYMENT_METHODS, { error: 'Vui lòng chọn hình thức thanh toán.' }),
   items: z.array(requestItemSchema).min(1, 'Hãy thêm ít nhất một môn.').max(20),
 });
 export type SubmitRequestsInput = z.infer<typeof submitRequestsSchema>;
 
 export const resubmitRequestSchema = z.object({
+  examNumber: examNumberSchema,
   publishedScore: requestItemSchema.shape.publishedScore,
   component: requestItemSchema.shape.component,
   paymentMethod: z.enum(PAYMENT_METHODS),

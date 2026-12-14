@@ -4,7 +4,7 @@ import type { User } from './types';
 
 interface AuthState {
   user: User | null;
-  student: { studentNumber: string; className: string } | null;
+  student: { className: string } | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<User>;
   logout: () => Promise<void>;

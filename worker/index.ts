@@ -3,6 +3,7 @@ import type { AppEnv } from './env';
 import { ApiError } from './lib/http';
 import { originCheck, requireAuth, securityHeaders } from './middleware';
 import { privateAuth, publicAuth } from './routes/auth';
+import { admin } from './routes/admin';
 import { periods } from './routes/periods';
 import { requests } from './routes/requests';
 import { students } from './routes/students';
@@ -25,6 +26,7 @@ protectedApi.route('/periods', periods);
 protectedApi.route('/requests', requests);
 protectedApi.route('/users', users);
 protectedApi.route('/audit-logs', auditLogs);
+protectedApi.route('/admin', admin);
 api.route('/', protectedApi);
 
 app.route('/api', api);

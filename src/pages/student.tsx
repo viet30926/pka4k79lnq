@@ -29,7 +29,6 @@ export function StudentDashboard() {
           <p className="text-sm text-sky-200">Xin chào,</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{user!.fullName}</h1>
           <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-2 text-sm">
-            <div><dt className="text-sky-200/80">SBD</dt><dd className="font-semibold tabular-nums">{student?.studentNumber ?? '—'}</dd></div>
             <div><dt className="text-sky-200/80">Lớp</dt><dd className="font-semibold">{student?.className ?? '12A4'}</dd></div>
           </dl>
         </div>
@@ -148,13 +147,16 @@ export function RegisterPage() {
 
   const { register, control, handleSubmit, watch, reset, setValue, formState: { errors, isSubmitting } } = useForm<RegForm>({
     resolver: zodResolver(submitRequestsSchema),
-    defaultValues: { periodId: '', paymentMethod: 'BANK_TRANSFER', items: [{ subjectId: '', publishedScore: '', component: 'ESSAY' }] },
+    defaultValues: { periodId: '', examNumber: '', paymentMethod: 'BANK_TRANSFER', items: [{ subjectId: '', publishedScore: '', component: 'ESSAY' }] },
   });
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
   const method = watch('paymentMethod');
   const chosen = watch('items').map((i) => i.subjectId);
 
   useEffect(() => { if (period?.id) setValue('periodId', period.id); }, [period?.id, setValue]);
+  // The SBD is fixed per exam: once a student has registered in this period it is prefilled and locked.
+  const lockedSbd = mine.data?.items.find((r) => r.status !== 'REJECTED')?.examNumber ?? '';
+  useEffect(() => { if (lockedSbd) setValue('examNumber', lockedSbd); }, [lockedSbd, setValue]);
 
   if (periods.loading) return <Skeleton className="h-96" />;
   if (periods.error) return <ErrorState message={periods.error} onRetry={periods.reload} />;
@@ -188,8 +190,9 @@ export function RegisterPage() {
             <h2 className="mb-4 font-semibold text-navy-900">1. Thông tin học sinh</h2>
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label="Họ và tên">{(id) => <Input id={id} value={user!.fullName} readOnly />}</Field>
-              <Field label="Số báo danh (SBD)">{(id) => <Input id={id} value={student?.studentNumber ?? ''} readOnly />}</Field>
               <Field label="Lớp">{(id) => <Input id={id} value={student?.className ?? '12A4'} readOnly />}</Field>
+              <Field label="Số báo danh (SBD) kì này" required error={errors.examNumber?.message} hint={lockedSbd ? 'SBD đã dùng cho kì này, không thể thay đổi.' : 'Ghi trên phiếu báo dự thi của kì kiểm tra.'}>{(id, inv) => (
+                <Input id={id} aria-invalid={inv} autoComplete="off" autoCapitalize="characters" inputMode="text" maxLength={20} readOnly={!!lockedSbd} placeholder="VD: 120345" {...register('examNumber')} />)}</Field>
             </div>
           </Card>
 
@@ -247,14 +250,14 @@ export function RegisterPage() {
 }
 
 /* ---------- My requests ---------- */
-type ResubForm = { publishedScore: string; component: ReviewRequest['component']; paymentMethod: ReviewRequest['paymentMethod'] };
+type ResubForm = { examNumber: string; publishedScore: string; component: ReviewRequest['component']; paymentMethod: ReviewRequest['paymentMethod'] };
 
 function ResubmitModal({ request, onClose, onDone }: { request: ReviewRequest | null; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [proof, setProof] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const { register, handleSubmit, watch } = useForm<ResubForm>({ values: request ? { publishedScore: request.publishedScore, component: request.component, paymentMethod: request.paymentMethod } : undefined });
+  const { register, handleSubmit, watch } = useForm<ResubForm>({ values: request ? { examNumber: request.examNumber, publishedScore: request.publishedScore, component: request.component, paymentMethod: request.paymentMethod } : undefined });
   const method = watch('paymentMethod');
   return (
     <Modal open={!!request} onClose={onClose} title="Cập nhật yêu cầu" description={request ? `${request.subjectName} · ${request.periodName}` : undefined}
@@ -269,6 +272,7 @@ function ResubmitModal({ request, onClose, onDone }: { request: ReviewRequest | 
       <div className="space-y-4">
         {request?.teacherMessage && <Notice tone="warn"><strong>Giáo viên yêu cầu:</strong> {request.teacherMessage}</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
+        <Field label="Số báo danh (SBD)">{(id) => <Input id={id} autoComplete="off" maxLength={20} {...register('examNumber')} />}</Field>
         <Field label="Điểm đã công bố">{(id) => <Input id={id} inputMode="decimal" {...register('publishedScore')} />}</Field>
         <Field label="Phần thi phúc khảo">{(id) => <Select id={id} {...register('component')}>{COMPONENTS.map((c) => <option key={c} value={c}>{COMPONENT_LABELS[c]}</option>)}</Select>}</Field>
         <Field label="Hình thức thanh toán">{(id) => <Select id={id} {...register('paymentMethod')}>{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m]}</option>)}</Select>}</Field>
@@ -293,7 +297,7 @@ export function MyRequestsPage() {
             <li key={r.id} className="flex flex-col gap-3 p-5 md:flex-row md:items-center md:justify-between">
               <div className="min-w-0">
                 <p className="font-semibold text-navy-900">{r.subjectName} <span className="font-normal text-muted">· {r.periodName} {r.academicYear}</span></p>
-                <p className="mt-1 text-sm text-muted">Điểm {r.publishedScore} · {COMPONENT_LABELS[r.component]} · {PAYMENT_METHOD_LABELS[r.paymentMethod]} · {formatVnDateTime(r.createdAt)}</p>
+                <p className="mt-1 text-sm text-muted">SBD {r.examNumber} · Điểm {r.publishedScore} · {COMPONENT_LABELS[r.component]} · {PAYMENT_METHOD_LABELS[r.paymentMethod]} · {formatVnDateTime(r.createdAt)}</p>
                 {r.teacherMessage && (r.status === 'NEEDS_UPDATE' || r.status === 'REJECTED') && <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700"><strong>Ghi chú của giáo viên:</strong> {r.teacherMessage}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-3"><StatusBadge status={r.status} />{r.canResubmit && <Button size="sm" onClick={() => setEdit(r)}>Cập nhật</Button>}</div>

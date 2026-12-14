@@ -1,13 +1,13 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
-  BookOpen, CalendarRange, ClipboardCheck, FileSpreadsheet, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, ScrollText,
+  BookOpen, CalendarRange, ClipboardCheck, FileSpreadsheet, FlaskConical, GraduationCap, KeyRound, LayoutDashboard, LogOut, Menu, ScrollText,
   ShieldCheck, UserCog, X, FilePlus2, ListChecks, type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { ROLE_LABELS, type Role } from '../../shared/constants';
-import { useToast } from './ui';
+import { Skeleton, useToast } from './ui';
 
 interface NavItem { to: string; label: string; icon: LucideIcon; end?: boolean }
 const NAV: Record<Role, { title?: string; items: NavItem[] }[]> = {
@@ -31,6 +31,7 @@ NAV.ADMIN = [
   { title: 'Quản trị', items: [
     { to: '/users', label: 'Tài khoản nhân sự', icon: UserCog },
     { to: '/audit', label: 'Nhật ký hoạt động', icon: ScrollText },
+    { to: '/system-test', label: 'Kiểm thử hệ thống', icon: FlaskConical },
   ] },
 ];
 
@@ -110,7 +111,7 @@ export function AppShell() {
           className="grid size-11 place-items-center rounded-xl text-navy-800 hover:bg-brand-50"><LogOut className="size-[18px]" /></button>
       </header>
 
-      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-up px-4 py-6 lg:px-8"><Outlet /></main>
+      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-up px-4 py-6 lg:px-8"><Suspense fallback={<div role="status" aria-label="Đang tải" className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-64" /></div>}><Outlet /></Suspense></main>
     </div>
   );
 }
